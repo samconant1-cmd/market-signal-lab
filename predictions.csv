@@ -1,0 +1,1 @@
+run_id,generated_at_et,ticker,window_minutes,signal,score,price,price_time_et,volatility_5m_pct,volume_ratio,momentum_15m_pct,market_trend_pct,source,status,exit_price,exit_time_et,actual_return_pct,correct

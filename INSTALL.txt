@@ -1,0 +1,16 @@
+Market Signal Lab V3.2 — Today's Picks display upgrade
+
+Upload ONLY app.py to the ROOT of your existing GitHub repository,
+replacing the previous app.py. Keep engine.py, runner.py, market_context.py,
+requirements.txt, .github/workflows, and your data/ directory unchanged.
+
+GitHub: Code -> app.py -> pencil (Edit) -> replace file content with this
+app.py, or use the GitHub upload workflow to replace it -> Commit changes.
+
+Streamlit should redeploy automatically. Refresh the website.
+The Today's Picks section appears immediately below the warning banner,
+above the metrics and volatility leaderboard.
+
+It only shows rows from today's Eastern Time date with run_type=LIVE_PAPER.
+It does NOT generate signals, and it excludes Sunday/manual test rows.
+No picks shown before a valid scan is expected.

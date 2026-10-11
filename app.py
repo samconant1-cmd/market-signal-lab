@@ -5,9 +5,9 @@ import streamlit as st
 import plotly.express as px
 from engine import WATCHLIST,prices,metrics,now_et
 
-st.set_page_config(page_title='Market Signal Lab V3.1',page_icon='📈',layout='wide')
+st.set_page_config(page_title='Market Signal Lab V3.2',page_icon='📈',layout='wide')
 st.markdown('''<style> .block-container{padding-top:2rem;max-width:1350px} [data-testid="stMetric"]{background:#171e2b;padding:15px;border-radius:12px} </style>''',unsafe_allow_html=True)
-st.title('📈 Market Signal Lab — V3.1')
+st.title('📈 Market Signal Lab — V3.2')
 st.caption('Opening-bell intelligence · Rotating volatility scanner · Paper-trade research')
 st.warning('Experimental research only. Yahoo Finance data may be delayed, incomplete, or stale. No Trench.io settlement feed, live execution, or proven predictive edge.')
 base=Path(__file__).parent/'data'
@@ -24,6 +24,33 @@ with st.sidebar:
     ticker=st.selectbox('Chart ticker',WATCHLIST)
     st.caption('Automated scans require GitHub Actions enabled in your repository. Scheduled workflows can be delayed.')
     st.caption('NYSE trading calendar and premarket freshness are checked before saving new signals.')
+
+# Today's Picks reads saved predictions only; it never invents a live signal.
+st.subheader("🎯 Today's Picks")
+today=now_et().date()
+if log.empty or not {"generated_at_et","ticker","signal"}.issubset(log.columns):
+    st.info("No saved predictions yet. Today's selections will appear after a valid automated scan.")
+else:
+    picks=log.copy()
+    picks["_generated_dt"]=pd.to_datetime(picks["generated_at_et"],errors="coerce",utc=True)
+    picks=picks[picks["_generated_dt"].notna()].copy()
+    picks["_day_et"]=picks["_generated_dt"].dt.tz_convert("America/New_York").dt.date
+    picks=picks[picks["_day_et"]==today].copy()
+    # Only display real scheduled paper signals; exclude weekend/manual test records.
+    if "run_type" in picks.columns:
+        picks=picks[picks["run_type"].astype(str).eq("LIVE_PAPER")]
+    else:
+        picks=picks.iloc[0:0]
+    if picks.empty:
+        st.info("No validated paper-trading picks for today. The scan may not have run yet, or it may have skipped stale data.")
+    else:
+        picks=picks.sort_values("_generated_dt",ascending=False)
+        if "window_minutes" in picks.columns:
+            picks=picks.drop_duplicates(["ticker","window_minutes"],keep="first")
+        st.caption("Saved automated paper signals, not live trade orders. Refresh to check for newly committed results.")
+        show_cols=[c for c in ["ticker","signal","window_minutes","score","generated_at_et","price","price_time_et","status","exit_price","correct"] if c in picks.columns]
+        st.dataframe(picks[show_cols].reset_index(drop=True),use_container_width=True,hide_index=True)
+        st.caption(f"{picks['ticker'].nunique()} selected stocks · {len(picks)} time-window signals · Date: {today.isoformat()} ET")
 
 col1,col2,col3,col4=st.columns(4)
 complete=log[(log.status=='COMPLETE') & (log.get('run_type',pd.Series(['']*len(log))).eq('LIVE_PAPER'))] if not log.empty and 'status' in log else pd.DataFrame()

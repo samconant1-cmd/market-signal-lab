@@ -5,9 +5,9 @@ import streamlit as st
 import plotly.express as px
 from engine import WATCHLIST,prices,metrics,now_et
 
-st.set_page_config(page_title='Market Signal Lab V3',page_icon='📈',layout='wide')
+st.set_page_config(page_title='Market Signal Lab V3.1',page_icon='📈',layout='wide')
 st.markdown('''<style> .block-container{padding-top:2rem;max-width:1350px} [data-testid="stMetric"]{background:#171e2b;padding:15px;border-radius:12px} </style>''',unsafe_allow_html=True)
-st.title('📈 Market Signal Lab — V3')
+st.title('📈 Market Signal Lab — V3.1')
 st.caption('Opening-bell intelligence · Rotating volatility scanner · Paper-trade research')
 st.warning('Experimental research only. Yahoo Finance data may be delayed, incomplete, or stale. No Trench.io settlement feed, live execution, or proven predictive edge.')
 base=Path(__file__).parent/'data'
@@ -23,10 +23,10 @@ with st.sidebar:
     st.button('↻ Refresh dashboard',on_click=st.cache_data.clear)
     ticker=st.selectbox('Chart ticker',WATCHLIST)
     st.caption('Automated scans require GitHub Actions enabled in your repository. Scheduled workflows can be delayed.')
-    st.caption('Times are US Eastern. Market holidays are not explicitly screened; empty feeds produce no new signals.')
+    st.caption('NYSE trading calendar and premarket freshness are checked before saving new signals.')
 
 col1,col2,col3,col4=st.columns(4)
-complete=log[log.status=='COMPLETE'] if not log.empty and 'status' in log else pd.DataFrame()
+complete=log[(log.status=='COMPLETE') & (log.get('run_type',pd.Series(['']*len(log))).eq('LIVE_PAPER'))] if not log.empty and 'status' in log else pd.DataFrame()
 valid=complete[complete['correct'].astype(str).isin(['True','False'])] if not complete.empty else pd.DataFrame()
 accuracy=round((valid['correct'].astype(str)=='True').mean()*100,1) if not valid.empty else None
 col1.metric('Tracked tickers',len(board))
@@ -52,6 +52,13 @@ with right:
         st.plotly_chart(fig,use_container_width=True)
         st.caption(f'Last observation: {df.index[-1].isoformat()} · Yahoo Finance, not Trench')
 
+st.subheader('🌏 Overnight market context (indicative)')
+context_path=base/'overnight_context.csv'
+if context_path.exists():
+    context=pd.read_csv(context_path)
+    st.dataframe(context,use_container_width=True,hide_index=True)
+else:
+    st.info('Overnight context will appear after a valid morning scan. Daily changes are not real-time 9:25 quotes.')
 st.subheader('🎯 Opening-bell signal log')
 if log.empty: st.info('No automatic signals recorded yet. The first scan will create a log.')
 else:
@@ -62,7 +69,7 @@ else:
     show=[c for c in ['generated_at_et','ticker','window_minutes','signal','score','status','price','price_time_et','exit_price','actual_return_pct','correct'] if c in display]
     st.dataframe(display[show].head(250),use_container_width=True,hide_index=True)
     st.download_button('Download prediction log',log.to_csv(index=False),'market_signal_log.csv','text/csv')
-    st.caption('Score is a heuristic signal-strength index (0–100), NOT a calibrated probability of success. PENDING signals have not been validated.')
+    st.caption('Old Sunday test rows are excluded from scored accuracy unless explicitly tagged LIVE_PAPER and completed. Score is a heuristic signal-strength index (0–100), NOT a calibrated probability of success. PENDING signals have not been validated.')
     if not valid.empty:
         by=valid.groupby('window_minutes')['correct'].apply(lambda s:(s.astype(str)=='True').mean()*100).reset_index(name='accuracy_pct')
         st.subheader('Accuracy by time window')

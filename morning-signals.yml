@@ -5,15 +5,14 @@ on:
       mode:
         description: 'scan or evaluate'
         required: true
-        default: 'scan'
+        default: scan
         type: choice
-        options:
-          - scan
-          - evaluate
+        options: [scan, evaluate]
   schedule:
-    # Both DST and standard-time candidate hours; runner gates by America/New_York time.
-    - cron: '20,25,30 13,14 * * 1-5'
-    - cron: '10,20,30 14,15 * * 1-5'
+    # UTC candidate windows across US daylight and standard time.
+    # GitHub cron is best effort; runner enforces New York clock and NYSE calendar.
+    - cron: '20,25,27 13,14 * * 1-5'
+    - cron: '5,15,25,35,45 14,15 * * 1-5'
 permissions:
   contents: write
 concurrency:
@@ -21,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   signals:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -34,17 +33,19 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Run scan or evaluate
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_MODE: ${{ inputs.mode }}
         run: |
           HOUR=$(TZ=America/New_York date +%H)
-          MIN=$(TZ=America/New_York date +%M)
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            python runner.py --mode "${{ inputs.mode }}" --force
-          elif [ "$HOUR" = "09" ] && [ "$MIN" -ge 15 ] && [ "$MIN" -le 35 ]; then
+          if [ "$EVENT_NAME" = 'workflow_dispatch' ]; then
+            python runner.py --mode "$INPUT_MODE"
+          elif [ "$HOUR" = '09' ]; then
             python runner.py --mode scan
-          elif [ "$HOUR" = "10" ] && [ "$MIN" -ge 00 ] && [ "$MIN" -le 35 ]; then
+          elif [ "$HOUR" = '10' ]; then
             python runner.py --mode evaluate
           else
-            echo 'Not in New York morning window; skipping.'
+            echo 'Outside morning hours; skipping.'
           fi
       - name: Commit refreshed data
         run: |
@@ -53,5 +54,8 @@ jobs:
           git add data/
           if ! git diff --cached --quiet; then
             git commit -m 'Update automated market signal data'
+            git pull --rebase origin main
             git push
+          else
+            echo 'No data changes to commit.'
           fi

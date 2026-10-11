@@ -1,31 +1,30 @@
-# Market Signal Lab V3
+# Market Signal Lab V3.1 — safer opening-bell paper testing
 
-A research-only Streamlit dashboard with a volatility leaderboard, 5/15/30-minute heuristic signals, and CSV-based scoring.
+## Install over your existing V3 repository
 
-## Install on existing V2 repository
+1. Keep your existing GitHub repository and Streamlit deployment.
+2. Copy `app.py`, `engine.py`, `runner.py`, `market_context.py`, `requirements.txt`, `README.md`, and `.github/workflows/morning-signals.yml` into the **repository root** preserving `.github/workflows/` exactly once.
+3. **Do not overwrite your existing `data/predictions.csv` or `data/leaderboard.csv`.** Those are the existing historical records. The ZIP's `data/` folder is intentionally omitted.
+4. Commit changes to `main`. Streamlit redeploys; GitHub Actions uses the new workflow.
+5. In Actions, run `scan` manually to verify that outside the NYSE session or 09:20–09:29 ET it **skips safely**. A green workflow checkmark does not mean a prediction was produced.
+6. On a trading morning, inspect `data/predictions.csv` and `data/overnight_context.csv` after the scheduled scan. Later run `evaluate` after 10:20 ET, or rely on scheduled evaluation attempts.
 
-1. Extract the ZIP. Upload **app.py**, **engine.py**, **runner.py**, **requirements.txt**, **README.md**, and the **data** folder to the root of your GitHub repository. **Also upload the hidden `.github/workflows/morning-signals.yml` file**, preserving that path. GitHub's web uploader may hide dot-folders; use **Add file > Create new file** and type `.github/workflows/morning-signals.yml`, then paste its content if needed.
-2. Commit on your deployment branch (`main` if that's the branch Streamlit uses). Streamlit redeploys the updated app.
-3. In GitHub, open **Actions** > **Market Signal Lab scheduled scanner** > **Enable workflow** if prompted. Check **Settings > Actions > General > Workflow permissions > Read and write permissions** if commits fail with permission denied.
-4. Under **Actions**, choose **Run workflow**, mode `scan`, to populate the first leaderboard and test the app. This manual test is NOT an opening-bell prediction. You may delete test rows before the next session.
-5. Check workflow run logs for data errors. The dashboard loads saved data from `data/` after Actions commits it.
+## Validation safeguards
 
-## Scheduling limitations
+- Checks the NYSE trading calendar, including holidays.
+- Only generates signals from quotes with the latest observed premarket 5-minute bar timestamp before 09:25 ET and no more than 12 minutes old.
+- Limits actual prediction creation to 09:20–09:29 ET; this allows some schedule delay but does **not** guarantee a 09:25 prediction. A run at 09:29 is **not** a 09:25 forecast.
+- `--force` no longer bypasses market/time/freshness guards.
+- Prevents duplicate scans per date.
+- Evaluates against exact 09:30 and 09:35/09:45/10:00 regular-session 5-minute bar **open** prices. Missing bars remain pending.
+- Scores only completed rows explicitly tagged `LIVE_PAPER`; previous Sunday test signals remain unscored.
+- Overnight Asian-market and futures daily changes are displayed as **indicative context**, not verified live premarket observations. They are **not** incorporated into directional scores until a validated as-of data feed is available.
 
-GitHub Actions cron is UTC and may run late, be dropped, or be disabled after inactivity. The workflow tries multiple times during the New York 9:15–9:35 AM and 10:00–10:35 AM windows and the Python runner prevents duplicate daily scans. **It cannot guarantee execution at 9:25 AM**. If the run happens after the opening, its signals must not be treated as pre-open forecasts. Yahoo data may be delayed. US holidays are not specifically excluded.
+## Remaining limitations
 
-## Scoring limitations
-
-Signals use recent 5-minute momentum, EMA spread, and QQQ momentum. Volatility selects the candidates; it does not predict direction. Signal-strength score is **not a probability**. Outcome evaluation compares the **9:30 opening bar Open** to the **9:35, 9:45, or 10:00 bar Open**; this is a reproducible proxy, not Trench settlement. Because the engine uses the last available price, signals may be stale. No look-ahead testing, fees, spread, slippage, or trading execution is included. Do not use with real money.
-
-## Privacy
-
-The repository may be private, but check Streamlit's app sharing settings independently. The dashboard does not require API keys or passwords.
-
-## Local test
-
-`pip install -r requirements.txt`
-
-`python runner.py --mode scan --force`
-
-`streamlit run app.py`
+- Yahoo Finance/yfinance intraday data may be delayed, missing, revised, or inaccurate. The timestamp on a 5-minute bar indicates the start of the bar, not the arrival time. A quote timestamp does not prove it was available when the scan ran.
+- GitHub Actions cron can be delayed or missed, especially during high load. No predictions should be counted as 09:25 signals without checking the actual generation timestamp.
+- The current signal formula is an unvalidated heuristic, not a probability model. No actual trades are placed.
+- `overnight_context.csv` daily returns do not guarantee synchronized data or represent an actionable forecast.
+- Trench.io prices, contracts, fees, and settlement rules are not integrated.
+- For rigorous backtesting, acquire point-in-time intraday data with verified availability timestamps, audit the exact signal cutoff, and compare against a simple benchmark after fees.

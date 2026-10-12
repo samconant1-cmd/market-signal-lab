@@ -65,67 +65,84 @@ def market_context():
     df=prices('QQQ'); m=metrics(df)
     return m['momentum_15m_pct'] if m else 0.0
 
+def completed_bars(df, current):
+    """Only regular-session 5-minute bars whose end is at least 2 minutes old."""
+    reg=regular(df)
+    if reg.empty: return reg
+    reg=reg[(reg.index.date==current.date()) &
+            (reg.index + pd.Timedelta(minutes=7) <= pd.Timestamp(current))]
+    if reg.empty or (pd.Timestamp(current)-reg.index[-1]) > pd.Timedelta(minutes=17):
+        return reg.iloc[0:0]
+    return reg
+
+
 def build_signals(limit=8, current=None, test=False):
     current=current or now_et()
     universe=[]
     for ticker in WATCHLIST:
         df=prices(ticker)
-        recent=opening_snapshot(df,current)
+        recent=completed_bars(df,current)
         if recent.empty: continue
-        df=df[df.index<=recent.index[-1]]
-        m=metrics(df)
+        history=df[df.index<=recent.index[-1]]
+        m=metrics(history)
         if not m: continue
         m['ticker']=ticker
         universe.append(m)
     if not universe: return pd.DataFrame(columns=FIELDS),pd.DataFrame()
     board=pd.DataFrame(universe).sort_values(['volatility_5m_pct','volume_ratio'],ascending=False)
-    # Only use QQQ data known before the 9:25 cutoff.
-    qqq_all=prices('QQQ')
-    qqq_recent=opening_snapshot(qqq_all,current)
-    qqq=qqq_all[qqq_all.index<=qqq_recent.index[-1]] if not qqq_recent.empty else pd.DataFrame()
-    qm=metrics(qqq)
+    qdf=prices('QQQ')
+    qrecent=completed_bars(qdf,current)
+    qm=metrics(qdf[qdf.index<=qrecent.index[-1]]) if not qrecent.empty else None
     trend=qm['momentum_15m_pct'] if qm else 0.0
-    # Separate volatility selection from direction; avoid always selecting same stocks
-    selected=board.head(limit)
     rows=[]
     run=current.strftime('%Y%m%dT%H%M%S%z')
-    for _,m in selected.iterrows():
+    # The entry is the OPEN of the first bar strictly AFTER the signal's generation.
+    # It is assigned only during evaluation, never estimated from a past quote.
+    entry=pd.Timestamp(current).ceil('5min')
+    if entry<=pd.Timestamp(current): entry+=pd.Timedelta(minutes=5)
+    for _,m in board.head(limit).iterrows():
         for window in WINDOWS:
-            # Heuristic directional score, NOT calibrated probability.
-            raw = 0.5*m['momentum_15m_pct'] + 0.35*m['ema_spread_pct'] + 0.15*trend
-            threshold = max(0.12,0.25*m['volatility_5m_pct'])*(1.0 if window==5 else 0.8 if window==15 else 0.7)
-            signal = 'UP' if raw>threshold else 'DOWN' if raw< -threshold else 'NO TRADE'
-            score = round(min(100,abs(raw)/max(threshold,0.01)*35),1)
-            rows.append(dict(run_id=run,generated_at_et=current.isoformat(),ticker=m['ticker'],window_minutes=window,signal=signal,score=score,price=m['price'],price_time_et=m['price_time_et'],volatility_5m_pct=m['volatility_5m_pct'],volume_ratio=m['volume_ratio'],momentum_15m_pct=m['momentum_15m_pct'],market_trend_pct=round(trend,3),source='Yahoo Finance / yfinance (possibly delayed)',status=('TEST' if test else ('PENDING' if signal!='NO TRADE' else 'SKIPPED')),exit_price='',exit_time_et='',actual_return_pct='',correct='',run_type=('TEST' if test else 'LIVE_PAPER'),context_note='Overnight context is indicative only; Yahoo premarket quotes may be delayed'))
+            raw=0.5*m['momentum_15m_pct']+0.35*m['ema_spread_pct']+0.15*trend
+            threshold=max(0.12,0.25*m['volatility_5m_pct'])*(1.0 if window==5 else 0.8 if window==15 else 0.7)
+            signal='UP' if raw>threshold else 'DOWN' if raw< -threshold else 'NO TRADE'
+            score=round(min(100,abs(raw)/max(threshold,0.01)*35),1)
+            rows.append(dict(run_id=run,generated_at_et=current.isoformat(),ticker=m['ticker'],window_minutes=window,signal=signal,score=score,price='',price_time_et=m['price_time_et'],volatility_5m_pct=m['volatility_5m_pct'],volume_ratio=m['volume_ratio'],momentum_15m_pct=m['momentum_15m_pct'],market_trend_pct=round(trend,3),source='Yahoo Finance / yfinance (delayed research data)',status=('TEST' if test else ('PENDING' if signal!='NO TRADE' else 'SKIPPED')),exit_price='',exit_time_et='',actual_return_pct='',correct='',run_type=('TEST' if test else 'LIVE_PAPER'),context_note=f'Intraday; intended next-bar entry {entry.isoformat()}; historical bar-open proxy, not executable fill'))
     return pd.DataFrame(rows,columns=FIELDS),board
 
-def evaluate(log: pd.DataFrame):
+
+def evaluate(log: pd.DataFrame, current=None):
     if log.empty: return log
+    current=current or now_et()
     log=log.copy()
+    # Cache downloads once per ticker, not once per signal.
+    price_cache={}
     for i,row in log.iterrows():
-        if row['status']!='PENDING': continue
+        if str(row.get('status'))!='PENDING' or str(row.get('run_type'))!='LIVE_PAPER': continue
         try:
             generated=pd.Timestamp(row['generated_at_et']).tz_convert(ET)
-            # Only score a run intended for opening bell, using first regular-session 9:30 bar as baseline.
             if not market_session(generated.date()): continue
-            if generated.time() < dt.time(9,20) or generated.time()>=dt.time(9,30): continue
-            target=generated.normalize()+pd.Timedelta(hours=9,minutes=30+int(row['window_minutes']))
-            if pd.Timestamp.now(tz=ET)<target+pd.Timedelta(minutes=20): continue
-            df=regular(prices(row['ticker'],period='5d'))
+            entry=generated.ceil('5min')
+            if entry<=generated: entry+=pd.Timedelta(minutes=5)
+            target=entry+pd.Timedelta(minutes=int(row['window_minutes']))
+            if target.time()>dt.time(16,0): continue
+            # Wait for target bar and publication latency.
+            if pd.Timestamp(current)<target+pd.Timedelta(minutes=12): continue
+            ticker=row['ticker']
+            if ticker not in price_cache: price_cache[ticker]=regular(prices(ticker,period='5d'))
+            df=price_cache[ticker]
             if df.empty: continue
-            today=df[df.index.date==generated.date()]
-            start=today[today.index.time==dt.time(9,30)]
-            finish=today[today.index.time==target.time()]
+            start=df[df.index==entry]
+            finish=df[df.index==target]
             if start.empty or finish.empty: continue
-            # Exact 5-minute timestamp bars only; never substitute nearest bar.
-            # 9:30 Open to 9:35/9:45/10:00 Open, not the quote displayed at 9:25.
-            entry=float(start.iloc[0]['Open']); end=float(finish.iloc[0]['Open'])
-            change=(end/entry-1)*100
-            log.at[i,'price']=round(entry,4)
-            log.at[i,'exit_price']=round(end,4)
-            log.at[i,'exit_time_et']=finish.index[0].isoformat()
+            first=float(start.iloc[0]['Open']); last=float(finish.iloc[0]['Open'])
+            if first<=0 or last<=0: continue
+            change=(last/first-1)*100
+            log.at[i,'price']=round(first,4)
+            log.at[i,'exit_price']=round(last,4)
+            log.at[i,'exit_time_et']=target.isoformat()
             log.at[i,'actual_return_pct']=round(change,4)
-            log.at[i,'correct','run_type','context_note']=str((change>0 and row['signal']=='UP') or (change<0 and row['signal']=='DOWN'))
+            log.at[i,'correct']=str((change>0 and row['signal']=='UP') or (change<0 and row['signal']=='DOWN'))
             log.at[i,'status']='COMPLETE'
-        except Exception: continue
+        except Exception as exc:
+            print(f"Could not evaluate {row.get('ticker')}: {exc}")
     return log

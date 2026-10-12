@@ -1,12 +1,14 @@
-"""Scheduled paper-signal runner. Never bypass safety gates in manual mode."""
+"""Intraday paper-research runner. Calendar, session, freshness and duplication gates."""
 import argparse
+import datetime as dt
 from pathlib import Path
 import pandas as pd
 from engine import FIELDS,build_signals,evaluate,now_et,market_session
-from market_context import overnight_snapshot
 
-DATA=Path(__file__).parent/'data';DATA.mkdir(exist_ok=True)
-LOG=DATA/'predictions.csv';BOARD=DATA/'leaderboard.csv';CONTEXT=DATA/'overnight_context.csv'
+DATA=Path(__file__).parent/'data'
+DATA.mkdir(exist_ok=True)
+LOG=DATA/'predictions.csv'
+BOARD=DATA/'leaderboard.csv'
 
 def read_log():
     if LOG.exists():
@@ -19,32 +21,38 @@ def read_log():
     return pd.DataFrame(columns=FIELDS)
 
 def main():
-    p=argparse.ArgumentParser()
-    p.add_argument('--mode',choices=['scan','evaluate'],required=True)
-    p.add_argument('--force',action='store_true',help='Deprecated: does not bypass trading-calendar or freshness checks')
-    a=p.parse_args()
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--mode',choices=['scan','evaluate','both'],default='both')
+    parser.add_argument('--force',action='store_true',help='Does not bypass safety checks')
+    args=parser.parse_args()
     now=now_et()
     if not market_session(now.date()):
-        print('NYSE closed today: no scan or evaluation');return
-    if a.mode=='scan':
-        if not (now.hour==9 and 20<=now.minute<30):
-            print('Outside 09:20-09:29 ET scan window; no predictions saved');return
-        existing=read_log()
-        day=now.date().isoformat()
-        if not existing.empty and existing.generated_at_et.astype(str).str.startswith(day).any():
-            print('Already scanned today; no duplicate');return
-        signals,board=build_signals(current=now)
-        if signals.empty:
-            print('No fresh premarket data: skipping predictions');return
-        pd.concat([existing,signals],ignore_index=True).to_csv(LOG,index=False)
-        board.to_csv(BOARD,index=False)
-        snapshot=overnight_snapshot(now)
-        if not snapshot.empty: snapshot.to_csv(CONTEXT,index=False)
-        print(f'Logged {len(signals)} signals from {signals.ticker.nunique()} tickers; fresh premarket timestamps verified')
-    else:
-        old=read_log();new=evaluate(old)
-        if not new.equals(old):
-            new.to_csv(LOG,index=False);print('Results updated')
-        else: print('No results ready')
+        print('NYSE closed today: no scan or evaluation')
+        return
+    existing=read_log()
+    if args.mode in ('both','evaluate'):
+        updated=evaluate(existing,current=now)
+        if not updated.equals(existing):
+            updated.to_csv(LOG,index=False)
+            print('Evaluated available historical paper signals')
+        else: print('No signals ready for evaluation')
+        existing=updated
+    if args.mode not in ('both','scan'): return
+    if not (dt.time(9,35)<=now.time()<=dt.time(15,20)):
+        print('Outside 09:35-15:20 ET intraday scan window; no new predictions')
+        return
+    bucket=now.replace(minute=(now.minute//10)*10,second=0,microsecond=0)
+    if not existing.empty:
+        times=pd.to_datetime(existing.generated_at_et,errors='coerce',utc=True).dt.tz_convert('America/New_York')
+        if ((times.dt.floor('10min')==pd.Timestamp(bucket)) & existing.run_type.astype(str).eq('LIVE_PAPER')).any():
+            print('Already scanned this 10-minute bucket; skipping')
+            return
+    signals,board=build_signals(current=now)
+    if signals.empty:
+        print('No sufficiently fresh completed regular-session bars; skipping')
+        return
+    pd.concat([existing,signals],ignore_index=True).to_csv(LOG,index=False)
+    board.to_csv(BOARD,index=False)
+    print(f'Logged {len(signals)} intraday paper signals from {signals.ticker.nunique()} stocks at {now.isoformat()}')
 
 if __name__=='__main__': main()

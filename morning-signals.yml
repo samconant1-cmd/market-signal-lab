@@ -1,18 +1,19 @@
-name: Market Signal Lab scheduled scanner
+name: Market Signal Lab intraday scanner
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'scan or evaluate'
+        description: 'both, scan, or evaluate'
         required: true
-        default: scan
+        default: 'both'
         type: choice
-        options: [scan, evaluate]
+        options:
+          - both
+          - scan
+          - evaluate
   schedule:
-    # UTC candidate windows across US daylight and standard time.
-    # GitHub cron is best effort; runner enforces New York clock and NYSE calendar.
-    - cron: '20,25,27 13,14 * * 1-5'
-    - cron: '5,15,25,35,45 14,15 * * 1-5'
+    # UTC candidate hours cover 09:30-16:30 New York through DST changes.
+    - cron: '*/10 13-21 * * 1-5'
 permissions:
   contents: write
 concurrency:
@@ -20,7 +21,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   signals:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -31,31 +32,16 @@ jobs:
           python-version: '3.11'
           cache: pip
       - run: pip install -r requirements.txt
-      - name: Run scan or evaluate
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_MODE: ${{ inputs.mode }}
+      - name: Scan and evaluate
         run: |
-          HOUR=$(TZ=America/New_York date +%H)
-          if [ "$EVENT_NAME" = 'workflow_dispatch' ]; then
-            python runner.py --mode "$INPUT_MODE"
-          elif [ "$HOUR" = '09' ]; then
-            python runner.py --mode scan
-          elif [ "$HOUR" = '10' ]; then
-            python runner.py --mode evaluate
-          else
-            echo 'Outside morning hours; skipping.'
-          fi
+          python runner.py --mode "${{ inputs.mode || 'both' }}"
       - name: Commit refreshed data
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add data/
           if ! git diff --cached --quiet; then
-            git commit -m 'Update automated market signal data'
-            git pull --rebase origin main
+            git commit -m 'Update intraday paper signal data'
+            git pull --rebase
             git push
-          else
-            echo 'No data changes to commit.'
           fi

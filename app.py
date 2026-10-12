@@ -5,10 +5,10 @@ import streamlit as st
 import plotly.express as px
 from engine import WATCHLIST,prices,metrics,now_et
 
-st.set_page_config(page_title='Market Signal Lab V3.2',page_icon='📈',layout='wide')
+st.set_page_config(page_title='Market Signal Lab V4.0',page_icon='📈',layout='wide')
 st.markdown('''<style> .block-container{padding-top:2rem;max-width:1350px} [data-testid="stMetric"]{background:#171e2b;padding:15px;border-radius:12px} </style>''',unsafe_allow_html=True)
-st.title('📈 Market Signal Lab — V3.2')
-st.caption('Opening-bell intelligence · Rotating volatility scanner · Paper-trade research')
+st.title('📈 Market Signal Lab — V4.0')
+st.caption('Intraday research · Rotating volatility scanner · Paper-trade research')
 st.warning('Experimental research only. Yahoo Finance data may be delayed, incomplete, or stale. No Trench.io settlement feed, live execution, or proven predictive edge.')
 base=Path(__file__).parent/'data'
 
@@ -23,7 +23,7 @@ with st.sidebar:
     st.button('↻ Refresh dashboard',on_click=st.cache_data.clear)
     ticker=st.selectbox('Chart ticker',WATCHLIST)
     st.caption('Automated scans require GitHub Actions enabled in your repository. Scheduled workflows can be delayed.')
-    st.caption('NYSE trading calendar and premarket freshness are checked before saving new signals.')
+    st.caption('NYSE trading calendar and intraday freshness are checked before saving new signals.')
 
 # Today's Picks reads saved predictions only; it never invents a live signal.
 st.subheader("🎯 Today's Picks")
@@ -46,8 +46,8 @@ else:
     else:
         picks=picks.sort_values("_generated_dt",ascending=False)
         if "window_minutes" in picks.columns:
-            picks=picks.drop_duplicates(["ticker","window_minutes"],keep="first")
-        st.caption("Saved automated paper signals, not live trade orders. Refresh to check for newly committed results.")
+            picks=picks.head(250)
+        st.caption("Latest 250 saved paper signals across all scans today (newest first). Refresh for new commits. Entry prices appear after evaluation.")
         show_cols=[c for c in ["ticker","signal","window_minutes","score","generated_at_et","price","price_time_et","status","exit_price","correct"] if c in picks.columns]
         st.dataframe(picks[show_cols].reset_index(drop=True),use_container_width=True,hide_index=True)
         st.caption(f"{picks['ticker'].nunique()} selected stocks · {len(picks)} time-window signals · Date: {today.isoformat()} ET")
@@ -64,11 +64,11 @@ col4.metric('Directional accuracy',f'{accuracy}%' if accuracy is not None else '
 left,right=st.columns([1.35,1])
 with left:
     st.subheader('🔥 Volatility leaderboard')
-    if board.empty: st.info('No scan data yet. Run the GitHub Actions morning scan manually or wait for its schedule.')
+    if board.empty: st.info('No scan data yet. Wait for a scheduled intraday scan or run it manually.')
     else:
         cols=[c for c in ['ticker','price','volatility_5m_pct','volume_ratio','momentum_15m_pct','price_time_et'] if c in board]
         st.dataframe(board[cols].head(20),use_container_width=True,hide_index=True)
-        st.caption('Ranked by recent regular-session 5-minute return volatility. A high rank is not a buy/sell recommendation.')
+        st.caption('Ranked by recent 5-minute return volatility. Check price_time_et for freshness; a high rank is not a recommendation.')
 with right:
     st.subheader('📉 Price history')
     df=prices(ticker)
@@ -85,8 +85,8 @@ if context_path.exists():
     context=pd.read_csv(context_path)
     st.dataframe(context,use_container_width=True,hide_index=True)
 else:
-    st.info('Overnight context will appear after a valid morning scan. Daily changes are not real-time 9:25 quotes.')
-st.subheader('🎯 Opening-bell signal log')
+    st.info('Overnight context not available. Intraday scanning does not require it.')
+st.subheader('🎯 Intraday signal log')
 if log.empty: st.info('No automatic signals recorded yet. The first scan will create a log.')
 else:
     opts=['All']+sorted(log.ticker.dropna().unique().tolist())
@@ -103,5 +103,5 @@ else:
         st.bar_chart(by.set_index('window_minutes')['accuracy_pct'])
 
 st.divider()
-st.markdown('**How automation works:** GitHub Actions runs the scan near 9:25 AM ET and checks outcomes later. The Streamlit app reads committed CSV data. GitHub scheduling is best-effort, not a guaranteed 9:25 execution. Missing/late quotes may cause skipped or unscored signals.')
+st.markdown('**How automation works:** GitHub Actions attempts a scan and evaluation every 10 minutes during trading hours. Each prediction uses only completed historical bars, with a next-bar opening-price proxy evaluated later. Schedules and Yahoo quotes may be delayed; these are research outcomes, not executable fills.')
 st.caption('No broker connection, no real-money trades, no prediction guarantee. Avoid using this dashboard as a basis for financial decisions without independent verification.')

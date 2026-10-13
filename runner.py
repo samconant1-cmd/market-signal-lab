@@ -3,7 +3,7 @@ import argparse
 import datetime as dt
 from pathlib import Path
 import pandas as pd
-from engine import FIELDS,build_signals,evaluate,now_et,market_session
+from engine import FIELDS,build_signals,build_opening_signals,evaluate,now_et,market_session
 
 DATA=Path(__file__).parent/'data'
 DATA.mkdir(exist_ok=True)
@@ -30,6 +30,15 @@ def main():
         print('NYSE closed today: no scan or evaluation')
         return
     existing=read_log()
+    # Hard reset on first run of each trading date, regardless of scan success.
+    if not existing.empty:
+        dates=pd.to_datetime(existing['generated_at_et'],errors='coerce',utc=True).dt.tz_convert('America/New_York').dt.date
+        today_only=existing.loc[dates==now.date()].copy()
+        if len(today_only)!=len(existing):
+            print(f'DAILY RESET: removing {len(existing)-len(today_only)} prior-day rows')
+            existing=today_only
+            existing.to_csv(LOG,index=False)
+            if BOARD.exists(): BOARD.unlink()
     if args.mode in ('both','evaluate'):
         updated=evaluate(existing,current=now)
         if not updated.equals(existing):
@@ -38,16 +47,19 @@ def main():
         else: print('No signals ready for evaluation')
         existing=updated
     if args.mode not in ('both','scan'): return
-    if not (dt.time(9,35)<=now.time()<=dt.time(15,20)):
-        print('Outside 09:35-15:20 ET intraday scan window; no new predictions')
+    opening=dt.time(9,20)<=now.time()<dt.time(9,30)
+    intraday=dt.time(9,35)<=now.time()<=dt.time(15,20)
+    if not (opening or intraday):
+        print('Outside opening 09:20-09:29 or intraday 09:35-15:20 ET windows')
         return
-    bucket=now.replace(minute=(now.minute//10)*10,second=0,microsecond=0)
+    bucket=now.replace(minute=(20 if opening else (now.minute//10)*10),second=0,microsecond=0)
     if not existing.empty:
         times=pd.to_datetime(existing.generated_at_et,errors='coerce',utc=True).dt.tz_convert('America/New_York')
-        if ((times.dt.floor('10min')==pd.Timestamp(bucket)) & existing.run_type.astype(str).eq('LIVE_PAPER')).any():
+        buckets=times.dt.floor('10min')
+        if ((buckets==pd.Timestamp(bucket)) & existing.run_type.astype(str).eq('LIVE_PAPER')).any():
             print('Already scanned this 10-minute bucket; skipping')
             return
-    signals,board=build_signals(current=now)
+    signals,board=(build_opening_signals(current=now) if opening else build_signals(current=now))
     if signals.empty:
         print('No sufficiently fresh completed regular-session bars; skipping')
         return

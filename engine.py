@@ -110,6 +110,44 @@ def build_signals(limit=8, current=None, test=False):
     return pd.DataFrame(rows,columns=FIELDS),board
 
 
+def build_opening_signals(limit=8,current=None):
+    """Preopen-only hypotheses. Never use a 09:30+ bar."""
+    current=current or now_et()
+    if not (dt.time(9,20)<=current.time()<dt.time(9,30)):
+        return pd.DataFrame(columns=FIELDS),pd.DataFrame()
+    universe=[]
+    for ticker in WATCHLIST:
+        df=prices(ticker)
+        if df.empty: continue
+        # Pre-market bar labels mark the START of a five-minute interval.
+        # Require a bar ending at least two minutes before generation.
+        pre=df[(df.index.date==current.date()) &
+               (df.index.time>=dt.time(8,0)) &
+               (df.index.time<dt.time(9,30)) &
+               (df.index+pd.Timedelta(minutes=7)<=pd.Timestamp(current))]
+        if len(pre)<4 or (pd.Timestamp(current)-pre.index[-1]).total_seconds()>17*60: continue
+        hist=df[df.index<=pre.index[-1]]
+        reg=regular(hist)
+        if len(reg)<18: continue
+        m=metrics(hist)
+        if not m: continue
+        m['momentum_15m_pct']=round(float((pre.Close.iloc[-1]/pre.Close.iloc[-4]-1)*100),3)
+        m['ema_spread_pct']=round(float((pre.Close.ewm(span=9,adjust=False).mean().iloc[-1]/pre.Close.ewm(span=21,adjust=False).mean().iloc[-1]-1)*100),4)
+        m['price']=round(float(pre.Close.iloc[-1]),4)
+        m['price_time_et']=pre.index[-1].isoformat()
+        m['ticker']=ticker
+        universe.append(m)
+    if not universe:return pd.DataFrame(columns=FIELDS),pd.DataFrame()
+    board=pd.DataFrame(universe).sort_values(['volatility_5m_pct','volume_ratio'],ascending=False)
+    rows=[]; run=current.strftime('%Y%m%dT%H%M%S%z')
+    for _,m in board.head(limit).iterrows():
+        for window in WINDOWS:
+            raw=0.6*m['momentum_15m_pct']+0.4*m['ema_spread_pct']
+            threshold=max(0.15,0.3*m['volatility_5m_pct'])
+            signal='UP' if raw>threshold else 'DOWN' if raw< -threshold else 'NO TRADE'
+            rows.append(dict(run_id=run,generated_at_et=current.isoformat(),ticker=m['ticker'],window_minutes=window,signal=signal,score=round(min(100,abs(raw)/threshold*35),1),price='',price_time_et=m['price_time_et'],volatility_5m_pct=m['volatility_5m_pct'],volume_ratio=m['volume_ratio'],momentum_15m_pct=m['momentum_15m_pct'],market_trend_pct='',source='Yahoo Finance / yfinance (premarket; delayed research data)',status='PENDING' if signal!='NO TRADE' else 'SKIPPED',exit_price='',exit_time_et='',actual_return_pct='',correct='',run_type='LIVE_PAPER',context_note='OPENING_BELL; 09:30 ET entry proxy, not executable fill; premarket bars only'))
+    return pd.DataFrame(rows,columns=FIELDS),board
+
 def evaluate(log: pd.DataFrame, current=None):
     if log.empty: return log
     current=current or now_et()
@@ -121,8 +159,8 @@ def evaluate(log: pd.DataFrame, current=None):
         try:
             generated=pd.Timestamp(row['generated_at_et']).tz_convert(ET)
             if not market_session(generated.date()): continue
-            entry=generated.ceil('5min')
-            if entry<=generated: entry+=pd.Timedelta(minutes=5)
+            entry=generated.replace(hour=9,minute=30,second=0,microsecond=0) if 'OPENING_BELL' in str(row.get('context_note','')) else generated.ceil('5min')
+            if 'OPENING_BELL' not in str(row.get('context_note','')) and entry<=generated: entry+=pd.Timedelta(minutes=5)
             target=entry+pd.Timedelta(minutes=int(row['window_minutes']))
             if target.time()>dt.time(16,0): continue
             # Wait for target bar and publication latency.

@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import streamlit as st
 import plotly.express as px
-from engine import WATCHLIST,prices,metrics,now_et
+from engine import WATCHLIST,prices,metrics,now_et,market_session
 
 st.set_page_config(page_title='Market Signal Lab V4.0',page_icon='📈',layout='wide')
 st.markdown('''<style> .block-container{padding-top:2rem;max-width:1350px} [data-testid="stMetric"]{background:#171e2b;padding:15px;border-radius:12px} </style>''',unsafe_allow_html=True)
@@ -109,5 +109,7 @@ st.caption('No broker connection, no real-money trades, no prediction guarantee.
 
 # --- Market Signal Lab 3.0: optional research tools, kept below the legacy dashboard ---
 from trading_lab import render_trading_lab
-render_trading_lab(base, now_et, None)
+render_trading_lab(base, now_et, market_session)
 
+from phase2_dashboard import render_phase2
+render_phase2(base)

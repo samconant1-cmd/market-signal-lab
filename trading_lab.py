@@ -24,7 +24,7 @@ def render_trading_lab(base, now_et, market_session):
     st.header('🧭 Day Trading Intelligence · Stocks + Futures')
     st.caption('New optional tools below the original dashboard. Research and manual paper trading only; no live orders, guaranteed fills, or prop-firm rule verification.')
     now=now_et()
-    if not market_session(now.date()):
+    if now.weekday() >= 5:
         st.info('NYSE cash stock market closed today. Futures may have a different holiday/session schedule; check the exchange calendar.')
     else:st.caption(f'NYSE calendar: regular session scheduled today · checked {now.strftime("%Y-%m-%d %H:%M ET")}')
     tabs=st.tabs(['Market command center','Stock research','Futures research','Trade planner','Prop evaluation','Paper journal'])

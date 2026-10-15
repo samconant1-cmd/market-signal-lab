@@ -1,0 +1,47 @@
+name: Market Signal Lab intraday scanner
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'both, scan, or evaluate'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - scan
+          - evaluate
+  schedule:
+    # UTC candidate hours cover 09:30-16:30 New York through DST changes.
+    - cron: '*/10 13-21 * * 1-5'
+permissions:
+  contents: write
+concurrency:
+  group: market-signal-scanner
+  cancel-in-progress: false
+jobs:
+  signals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Scan and evaluate
+        run: |
+          python runner.py --mode "${{ inputs.mode || 'both' }}"
+      - name: Commit refreshed data
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add data/
+          if ! git diff --cached --quiet; then
+            git commit -m 'Update intraday paper signal data'
+            git pull --rebase
+            git push
+          fi

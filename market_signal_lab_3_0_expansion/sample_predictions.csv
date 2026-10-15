@@ -1,0 +1,4 @@
+date,ticker,window_minutes,direction,entry_price,exit_price
+2026-10-09,NVDA,5,UP,100,101
+2026-10-09,TSLA,15,DOWN,200,202
+2026-10-09,AMD,30,UP,150,151
